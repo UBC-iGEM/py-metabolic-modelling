@@ -179,7 +179,26 @@ def _():
         rxnsIDs_x: List[str]
         rxnsIDs_y: List[str]
         total_evaluations: int
-        search_history: List[Dict[str, Any]] = None
+        search_history: List[dict] = None
+        # New fields for economical optima
+        n_optimal_points: int = 0
+        optimal_points_coordinates: List[Tuple[float, float]] = None
+        economical_selection_info: dict = None
+
+    def _calculate_cost_metric(x: float, y: float, metric: str) -> float:
+        """Helper function to calculate cost metric for a given point."""
+        if metric == 'sum':
+            return abs(x) + abs(y)
+        elif metric == 'euclidean':
+            return np.sqrt(x**2 + y**2)
+        elif metric == 'max':
+            return max(abs(x), abs(y))
+        elif metric == 'x_priority':
+            return abs(x) + abs(y) * 1e-10  # Use y as tiny tiebreaker
+        elif metric == 'y_priority':
+            return abs(y) + abs(x) * 1e-10  # Use x as tiny tiebreaker
+        else:
+            return 0.0
 
     def compute_phase_plane_grid(model: cobra.Model,
                                 rxnsIDs_x: List[str],
@@ -188,9 +207,12 @@ def _():
                                 y_range: Tuple[float, float],
                                 x_steps: int,
                                 y_steps: int,
-                                obj_rxn_id: Optional[str] = None) -> PhasePlaneResult:
+                                optima_tolerance: float = 1e-3,
+                                obj_rxn_id: Optional[str] = None,
+                                economical_metric: str = 'sum') -> PhasePlaneResult:
         """
         Compute phase plane analysis for a fixed grid without plotting.
+        When multiple optima exist, selects the most "economical" one.
 
         Args:
             model: COBRApy model
@@ -200,7 +222,14 @@ def _():
             y_range: Tuple (min, max) for y-axis range
             x_steps: Number of steps for x-axis
             y_steps: Number of steps for y-axis
+            optima_tolerance: Tolerance to consider two optima equivalent
             obj_rxn_id: Optional objective reaction ID
+            economical_metric: How to define "economical":
+                - 'sum': minimize |x| + |y| (total absolute flux)
+                - 'euclidean': minimize sqrt(x² + y²) (Euclidean distance from origin)
+                - 'max': minimize max(|x|, |y|) (infinity norm)
+                - 'x_priority': minimize |x| first, then |y| as tiebreaker
+                - 'y_priority': minimize |y| first, then |x| as tiebreaker
 
         Returns:
             PhasePlaneResult object containing all results
@@ -210,6 +239,10 @@ def _():
         for rxn_id in rxnsIDs_x + rxnsIDs_y:
             if rxn_id not in model.reactions:
                 raise ValueError(f'Reaction {rxn_id} not found in the model.')
+
+        valid_metrics = ['sum', 'euclidean', 'max', 'x_priority', 'y_priority']
+        if economical_metric not in valid_metrics:
+            raise ValueError(f"economical_metric must be one of {valid_metrics}")
 
         with model:
             # Set objective if specified
@@ -239,23 +272,110 @@ def _():
                 solution = model.slim_optimize(
                     error_value=np.nan, 
                     message=f"Optimization failed at x={x_val:.3f}, y={y_val:.3f}")
-                # print(f"Evaluated point {i+1}/{X.size}: x={x_val:.3f}, y={y_val:.3f}, objective={solution}")
+
                 objective_matrix[idx_2d] = solution
                 evaluation_count += 1
 
-        # Find best solution
+        # Find best solution(s) with economical selection
         valid_mask = ~np.isnan(objective_matrix)
         if not np.any(valid_mask):
             best_coordinates = (None, None)
             best_objective_value = np.nan
+            n_optimal_points = 0
+            optimal_points_coordinates = []
+            economical_info = {"message": "No feasible solutions found"}
             print("No feasible solutions found in the grid.")
         else:
-            best_idx = np.nanargmax(objective_matrix)
-            best_idx_2d = np.unravel_index(best_idx, objective_matrix.shape)
-            best_objective_value = objective_matrix[best_idx_2d]
-            best_coordinates = (X[best_idx_2d], Y[best_idx_2d])
+            # Find the maximum objective value
+            max_objective = np.nanmax(objective_matrix)
+
+            # Find all points within tolerance of the maximum
+            optimal_mask = (objective_matrix >= (max_objective - optima_tolerance)) & valid_mask
+            optimal_indices = np.where(optimal_mask)
+
+            # Get coordinates of all optimal points
+            optimal_x_coords = X[optimal_indices]
+            optimal_y_coords = Y[optimal_indices]
+            optimal_objectives = objective_matrix[optimal_indices]
+
+            n_optimal_points = len(optimal_x_coords)
+            optimal_points_coordinates = [(x, y) for x, y in zip(optimal_x_coords, optimal_y_coords)]
+
+            print(f"Found {n_optimal_points} optimal point(s) within tolerance {optima_tolerance}")
+
+            if n_optimal_points == 1:
+                # Only one optimum found
+                best_idx = 0
+                economical_info = {
+                    "method": "single_optimum", 
+                    "message": "Only one optimum found"
+                }
+            else:
+                # Multiple optima - select most economical
+                if economical_metric == 'sum':
+                    # Minimize total absolute flux: |x| + |y|
+                    flux_costs = np.abs(optimal_x_coords) + np.abs(optimal_y_coords)
+                    best_idx = np.argmin(flux_costs)
+
+                elif economical_metric == 'euclidean':
+                    # Minimize Euclidean distance from origin: sqrt(x² + y²)
+                    flux_costs = np.sqrt(optimal_x_coords**2 + optimal_y_coords**2)
+                    best_idx = np.argmin(flux_costs)
+
+                elif economical_metric == 'max':
+                    # Minimize maximum absolute flux: max(|x|, |y|)
+                    flux_costs = np.maximum(np.abs(optimal_x_coords), np.abs(optimal_y_coords))
+                    best_idx = np.argmin(flux_costs)
+
+                elif economical_metric == 'x_priority':
+                    # Minimize |x| first, then |y| as tiebreaker
+                    x_costs = np.abs(optimal_x_coords)
+                    min_x_cost = np.min(x_costs)
+                    x_optimal_mask = x_costs == min_x_cost
+
+                    if np.sum(x_optimal_mask) == 1:
+                        best_idx = np.where(x_optimal_mask)[0][0]
+                    else:
+                        # Multiple points with same minimum |x|, choose minimum |y|
+                        y_costs = np.abs(optimal_y_coords[x_optimal_mask])
+                        y_best_idx = np.argmin(y_costs)
+                        best_idx = np.where(x_optimal_mask)[0][y_best_idx]
+
+                elif economical_metric == 'y_priority':
+                    # Minimize |y| first, then |x| as tiebreaker
+                    y_costs = np.abs(optimal_y_coords)
+                    min_y_cost = np.min(y_costs)
+                    y_optimal_mask = y_costs == min_y_cost
+
+                    if np.sum(y_optimal_mask) == 1:
+                        best_idx = np.where(y_optimal_mask)[0][0]
+                    else:
+                        # Multiple points with same minimum |y|, choose minimum |x|
+                        x_costs = np.abs(optimal_x_coords[y_optimal_mask])
+                        x_best_idx = np.argmin(x_costs)
+                        best_idx = np.where(y_optimal_mask)[0][x_best_idx]
+
+                economical_info = {
+                    "method": economical_metric,
+                    "n_candidates": n_optimal_points,
+                    "selected_index": best_idx,
+                    "all_candidates": [
+                        {
+                            "coordinates": (x, y),
+                            "objective": obj,
+                            "cost_metric": _calculate_cost_metric(x, y, economical_metric)
+                        }
+                        for x, y, obj in zip(optimal_x_coords, optimal_y_coords, optimal_objectives)
+                    ]
+                }
+
+            # Select the most economical optimum
+            best_coordinates = (optimal_x_coords[best_idx], optimal_y_coords[best_idx])
+            best_objective_value = optimal_objectives[best_idx]
 
             print(f"Best objective value: {best_objective_value:.6f} at coordinates x={best_coordinates[0]:.6f}, y={best_coordinates[1]:.6f}")
+            if n_optimal_points > 1:
+                print(f"Selected most economical optimum using '{economical_metric}' metric from {n_optimal_points} candidates")
 
         return PhasePlaneResult(
             X=X,
@@ -267,8 +387,48 @@ def _():
             y_range=y_range,
             rxnsIDs_x=rxnsIDs_x,
             rxnsIDs_y=rxnsIDs_y,
-            total_evaluations=evaluation_count
+            total_evaluations=evaluation_count,
+            n_optimal_points=n_optimal_points,
+            optimal_points_coordinates=optimal_points_coordinates,
+            economical_selection_info=economical_info
         )
+
+    def analyze_optimal_points(result: PhasePlaneResult) -> None:
+        """
+        Print detailed analysis of optimal points selection.
+
+        Args:
+            result: PhasePlaneResult object with economical selection info
+        """
+        if result.economical_selection_info is None:
+            print("No economical selection information available")
+            return
+
+        info = result.economical_selection_info
+
+        if info["method"] == "single_optimum":
+            print("Only one optimal point was found - no economical selection needed")
+            return
+
+        print(f"\nOptimal Points Analysis:")
+        print(f"Method used: {info['method']}")
+        print(f"Number of candidate points: {info['n_candidates']}")
+        print(f"Tolerance used: (from function call)")
+
+        print(f"\nAll candidate optimal points:")
+        for i, candidate in enumerate(info["all_candidates"]):
+            coords = candidate["coordinates"]
+            obj = candidate["objective"]
+            cost = candidate["cost_metric"]
+            marker = " <- SELECTED" if i == info["selected_index"] else ""
+            print(f"  {i+1}. x={coords[0]:.6f}, y={coords[1]:.6f}, "
+                  f"objective={obj:.6f}, cost_metric={cost:.6f}{marker}")
+
+        selected = info["all_candidates"][info["selected_index"]]
+        print(f"\nSelected point:")
+        print(f"  Coordinates: x={selected['coordinates'][0]:.6f}, y={selected['coordinates'][1]:.6f}")
+        print(f"  Objective: {selected['objective']:.6f}")
+        print(f"  Cost metric ({info['method']}): {selected['cost_metric']:.6f}")
 
     def hierarchical_phase_plane_search(model: cobra.Model,
                                       rxnsIDs_x: List[str],
@@ -424,6 +584,7 @@ def _():
                                    expansion_factor: float = 1.5,
                                    max_expansions: int = 5,
                                    boundary_tolerance: float = 0.05,
+                                   optima_tolerance: float = 1e-3,
                                    obj_rxn_id: Optional[str] = None,
                                    verbose: bool = True) -> PhasePlaneResult:
         """
@@ -438,6 +599,7 @@ def _():
             expansion_factor: Factor by which to expand ranges
             max_expansions: Maximum number of expansion iterations
             boundary_tolerance: Fraction of range from boundary to consider "at boundary"
+            optima tolerance: Tolerance to consider two optima equivalent
             obj_rxn_id: Optional objective reaction ID
             verbose: Whether to print progress
 
@@ -458,6 +620,7 @@ def _():
                 model, rxnsIDs_x, rxnsIDs_y,
                 current_x_range, current_y_range,
                 initial_steps[0], initial_steps[1],
+                optima_tolerance,
                 obj_rxn_id
             )
 
@@ -751,6 +914,7 @@ def _():
         return stats
     return (
         adaptive_phase_plane_search,
+        analyze_optimal_points,
         compute_phase_plane_grid,
         plot_phase_plane_result,
     )
@@ -767,14 +931,20 @@ def _(compute_phase_plane_grid, model, plot_phase_plane_result):
     PhPP_CO2_light = compute_phase_plane_grid(model,
                                               ["EX_CO2"],
                                               ["EX_PHO1", "EX_PHO2"],
-                                              (-3200, 0),
-                                              (-3200, 0),
-                                              264,
-                                              264)
+                                              (-6000, 30),
+                                              (-6000, 30),
+                                              320,
+                                              320)
     plot_phase_plane_result(PhPP_CO2_light,
                             title="$CO_2$ vs Light Uptake Phenotypic Phase Plane",
                             xlabel="$CO_2$ Exchange Flux (mmol/gDW/h)",
                             ylabel="Light Uptake: Photosystem I Uptake = Photosystem II Uptake ($\\mu E/m^2/s$)")
+    return (PhPP_CO2_light,)
+
+
+@app.cell
+def _(PhPP_CO2_light, analyze_optimal_points):
+    analyze_optimal_points(PhPP_CO2_light)
     return
 
 
@@ -1439,10 +1609,10 @@ def _():
     ) -> np.ndarray:
         """
         Vectorized conversion of flux (mmol/gDW/hr) to mmol needed in media.
-    
+
         All array inputs must be broadcastable to the same shape.
         Scalar inputs will be broadcast automatically.
-    
+
         Args:
             init_biomass: Initial biomass in grams (scalar or array)
             duration: Duration of experiment in hours (scalar or array)
@@ -1450,7 +1620,7 @@ def _():
             biomass_accumulation_rate: Growth rate in 1/hr (scalar or array)  
             molecular_weight_uptake_component: MW of media components (array)
             molecular_weight_biomass: MW of biomass in g/mmol (scalar)
-        
+
         Returns:
             np.ndarray: Total mmol needed for each component
         """
@@ -1460,17 +1630,17 @@ def _():
         init_biomass = np.asarray(init_biomass)
         duration = np.asarray(duration)
         biomass_accumulation_rate = np.asarray(biomass_accumulation_rate)
-    
+
         # Input validation
         if molecular_weight_biomass <= 0:
             raise ValueError("Molecular weight of biomass must be positive")
         if np.any(molecular_weight_uptake_component <= 0):
             raise ValueError("All molecular weights of uptake components must be positive")
-    
+
         # Vectorized calculation
         constant_factor = init_biomass * flux / (molecular_weight_biomass * biomass_accumulation_rate)
         exponential_term = np.exp(1e-3 * molecular_weight_biomass * biomass_accumulation_rate * duration) - 1
-    
+
         return constant_factor * exponential_term
 
     def calculate_media_requirements_from_dataframe(
@@ -1484,7 +1654,7 @@ def _():
     ) -> np.ndarray:
         """
         Wrapper to apply vectorized calculation to a pandas DataFrame.
-    
+
         Args:
             df: DataFrame containing all required columns
             flux_col: Name of flux column
@@ -1493,7 +1663,7 @@ def _():
             init_biomass_col: Name of initial biomass column
             duration_col: Name of duration column
             molecular_weight_biomass: MW of biomass in g/mmol
-        
+
         Returns:
             np.ndarray: mmol needed for each row
         """
@@ -1517,7 +1687,7 @@ def _():
         """
         Direct NumPy calculation when you already have arrays.
         Most efficient option when you can extract arrays upfront.
-    
+
         Args:
             flux_values: Array of uptake fluxes
             molecular_weights: Array of molecular weights (same length as flux_values)
@@ -1525,7 +1695,7 @@ def _():
             init_biomass: Initial biomass (scalar)
             duration: Experiment duration (scalar)  
             molecular_weight_biomass: MW of biomass
-        
+
         Returns:
             np.ndarray: mmol needed for each component
         """
