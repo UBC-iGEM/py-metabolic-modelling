@@ -6,18 +6,19 @@ app = marimo.App(width="medium")
 with app.setup:
     # Initialization code that runs before all other cells
     import marimo as mo
-    from typing import List, Tuple, Optional
-    from typing import List, Tuple, Optional, Dict, Any
+    from typing import List, Tuple, Dict, Optional, Any, Union
     from dataclasses import dataclass
     from pathlib import Path
 
     import numpy as np
     from matplotlib import pyplot as plt
     from mpl_toolkits.mplot3d import Axes3D
+    import pandas as pd
 
     import cobra
     from cobra.io import read_sbml_model, save_json_model
     from cobra import Model, Reaction, Metabolite
+    from cobra.flux_analysis import flux_variability_analysis
 
     import torch
     from ax import Client, RangeParameterConfig
@@ -86,6 +87,19 @@ def _():
     Well actually, finding the ID's of the exchange reactions in the model *corresponding to* the media components.
     """
     )
+    return
+
+
+@app.cell
+def _(model):
+    model.medium
+    return
+
+
+@app.cell
+def _(model):
+    for rxn in set(model.boundary) - set(model.exchanges):
+        print(rxn.name, ":", rxn.reaction)
     return
 
 
@@ -789,8 +803,8 @@ def _():
 
 @app.cell
 def _(adaptive_PhPP_CO2_light, model):
-    model.EX_CO2.lower_bound, = adaptive_PhPP_CO2_light.best_coordinates[0]
-    model.EX_PHO1.lower_bound = model.EX_PHO2.lower_bound = adaptive_PhPP_CO2_light.best_coordinates[1]
+    model.reactions.EX_CO2.lower_bound = adaptive_PhPP_CO2_light.best_coordinates[0]
+    model.reactions.EX_PHO1.lower_bound = model.reactions.EX_PHO2.lower_bound = adaptive_PhPP_CO2_light.best_coordinates[1]
     return
 
 
@@ -807,8 +821,8 @@ def _(adaptive_phase_plane_search, model, plot_phase_plane_result):
                                                ["EX_NH3"],
                                                (-1200, 10),
                                                (-1200, 10),
-                                               (-6000, 30),
-                                               (-6000, 30))
+                                               (-2500, 30),
+                                               (-2000, 30))
     plot_phase_plane_result(PhPP_CO2_NH3,
                             title="$CO_2$ vs Ammonia Uptake Phenotypic Phase Plane",
                             xlabel="$CO_2$ Exchange Flux (mmol/gDW/h)",
@@ -829,8 +843,8 @@ def _(adaptive_phase_plane_search, model, plot_phase_plane_result):
                                                ["EX_Nitrate"],
                                                (-1200, 10),
                                                (-1200, 10),
-                                               (-6000, 30),
-                                               (-6000, 30))
+                                               (-2500, 30),
+                                               (-2000, 30))
     plot_phase_plane_result(PhPP_CO2_Nitrate,
                             title="$CO_2$ vs Nitrate Uptake Phenotypic Phase Plane",
                             xlabel="$CO_2$ Exchange Flux (mmol/gDW/h)",
@@ -851,8 +865,8 @@ def _(adaptive_phase_plane_search, model, plot_phase_plane_result):
                                                ["EX_Phosphate"],
                                                (-1200, 10),
                                                (-1200, 10),
-                                               (-6000, 30),
-                                               (-6000, 30))
+                                               (-2500, 30),
+                                               (-2000, 30))
     plot_phase_plane_result(PhPP_CO2_Phosphate,
                             title="$CO_2$ vs Phosphate Uptake Phenotypic Phase Plane",
                             xlabel="$CO_2$ Exchange Flux (mmol/gDW/h)",
@@ -866,20 +880,22 @@ def _():
     return
 
 
-@app.cell
-def _(adaptive_phase_plane_search, model, plot_phase_plane_result):
+app._unparsable_cell(
+    r"""
     PhPP_CO2_Citrate = adaptive_phase_plane_search(model,
-                                               ["EX_CO2"],
-                                               ["EX_Citrate"],
+                                               [\"EX_CO2\"],
+                                               [\"EX_Citrate\"],
                                                (-1200, 10),
                                                (-1200, 10),
-                                               (-6000, 30),
-                                               (-6000, 30))
+                                               (-3000, 30),
+                                               (-3000 30))
     plot_phase_plane_result(PhPP_CO2_Citrate,
-                            title="$CO_2$ vs Citrate Uptake Phenotypic Phase Plane",
-                            xlabel="$CO_2$ Exchange Flux (mmol/gDW/h)",
-                            ylabel="Citrate Exchange Flux (mmol/gDW/h)")
-    return
+                            title=\"$CO_2$ vs Citrate Uptake Phenotypic Phase Plane\",
+                            xlabel=\"$CO_2$ Exchange Flux (mmol/gDW/h)\",
+                            ylabel=\"Citrate Exchange Flux (mmol/gDW/h)\")
+    """,
+    name="_"
+)
 
 
 @app.cell
@@ -895,8 +911,8 @@ def _(adaptive_phase_plane_search, model, plot_phase_plane_result):
                                                ["EX_Sulfate"],
                                                (-1200, 10),
                                                (-1200, 10),
-                                               (-6000, 30),
-                                               (-6000, 30))
+                                               (-2500, 30),
+                                               (-1000, 30))
     plot_phase_plane_result(PhPP_CO2_Sulfate,
                             title="$CO_2$ vs Sulfate Uptake Phenotypic Phase Plane",
                             xlabel="$CO_2$ Exchange Flux (mmol/gDW/h)",
@@ -917,8 +933,8 @@ def _(adaptive_phase_plane_search, model, plot_phase_plane_result):
                                                ["EX_Calcium"],
                                                (-1200, 10),
                                                (-1200, 10),
-                                               (-6000, 30),
-                                               (-6000, 30))
+                                               (-2500, 30),
+                                               (-2000, 30))
     plot_phase_plane_result(PhPP_CO2_Calcium,
                             title="$CO_2$ vs Calcium Uptake Phenotypic Phase Plane",
                             xlabel="$CO_2$ Exchange Flux (mmol/gDW/h)",
@@ -965,22 +981,19 @@ def _():
     return
 
 
-app._unparsable_cell(
-    r"""
-    import pandas as pd
-    from cobra.flux_analysis import flux_variability_analysis
-
+@app.cell
+def _():
     def run_fva_with_lbs(model: cobra.core.Model, lower_bounds: dict[str, float]):
-        \"\"\"Run flux variability analysis on the biomass reaction with specified lower bounds on specified exchange reactions as a dict of reaction IDs to lower bounds.\"\"\"
+        """Run flux variability analysis on the biomass reaction with specified lower bounds on specified exchange reactions as a dict of reaction IDs to lower bounds."""
         with model:
             for _rxn_id, _lb in lower_bounds.items():
                 if _rxn_id in model.reactions:
                     _rxn = model.reactions.get_by_id(_rxn_id)
                     _rxn.lower_bound = _lb
-            return flux_variability_analysis(model, [biomass_rxn], fraction_of_optimum=1, loopless=True)])
+            return flux_variability_analysis(model, list(lower_bounds.keys()), fraction_of_optimum=1, loopless=True)
 
     def plot_fva_ranges(fva_results: pd.DataFrame, title: str):
-        \"\"\"Plot horizontal bar plot of FVA results.\"\"\"
+        """Plot horizontal bar plot of FVA results."""
 
         plt.figure(figsize=(6, 10))
         ax = plt.gca()
@@ -993,9 +1006,7 @@ app._unparsable_cell(
         ax.set_ylabel('Reactions')
         plt.tight_layout()
         plt.show()
-    """,
-    name="_"
-)
+    return plot_fva_ranges, run_fva_with_lbs
 
 
 @app.cell
@@ -1018,7 +1029,7 @@ def _():
 
 
 @app.cell
-def _(BG_11_MEDIA_EXRXNS_IDS, PROCD_DATA_DIR, model, pd):
+def _(BG_11_MEDIA_EXRXNS_IDS, PROCD_DATA_DIR, model):
     PhPP_lbs = {_rxn_id : min(-1500, model.reactions.get_by_id(_rxn_id).lower_bound) for _rxn_id in BG_11_MEDIA_EXRXNS_IDS}
     PhPP_lbs["EX_CO2"] = -2000
     PhPP_lbs["EX_PHO1"] = -2500
@@ -1057,16 +1068,16 @@ def _():
 
 
 @app.cell
-def _(BG_11_MEDIA_EXRXNS_IDS, flux_variability_analysis, model):
+def _(BG_11_MEDIA_EXRXNS_IDS, model):
     loopless_fva_results = flux_variability_analysis(model, [model.reactions.get_by_id(_rxn_id) for _rxn_id in BG_11_MEDIA_EXRXNS_IDS], fraction_of_optimum=1, loopless=True)
     loopless_fva_results
     return (loopless_fva_results,)
 
 
 @app.cell
-def _(PhPP_fva_results, loopless_fva_results):
+def _(fva_results_PhPP, loopless_fva_results):
     # check the difference between loopless and non-loopless FVA
-    PhPP_fva_results - loopless_fva_results
+    fva_results_PhPP - loopless_fva_results
     return
 
 
@@ -1081,33 +1092,30 @@ def _():
     return
 
 
-app._unparsable_cell(
-    r"""
+@app.cell
+def _(PROCD_DATA_DIR, model):
     EXTEND_EXRXNS_IDS = {'EX_CO2', 'EX_PHO1', 'EX_PHO2', 'EX_NH3', 'EX_Mn2_', 'EX_Zinc', 'EX_Cu2_', 'EX_Molybdate', 'EX_Co2_', 'EX_Nitrate', 'EX_Phosphate', 'EX_Sulfate', 'EX_Fe3_', 'EX_Calcium'}
     PhPP_extended_lbs = {_rxn_id : min(-1500, model.reactions.get_by_id(_rxn_id).lower_bound) for _rxn_id in EXTEND_EXRXNS_IDS}
-    PhPP_extended_lbs[EX_CO2\"].lower_bound = -2000
-    PhPP_extended_lbs[EX_PHO1\"].lower_bound = -2500
-    PhPP_extended_lbs[EX_PHO2\"].lower_bound = -2500
-    PhPP_extended_lbs[EX_Citrate\"].lower_bound = -1
-    PhPP_extended_lbs[EX_H2CO3\"].lower_bound = -10
+    PhPP_extended_lbs["EX_CO2"] = -2000
+    PhPP_extended_lbs["EX_PHO1"] = -2500
+    PhPP_extended_lbs["EX_PHO2"] = -2500
+    PhPP_extended_lbs["EX_Citrate"] = -1
+    PhPP_extended_lbs["EX_H2CO3"] = -10
 
-    pd.Series(PhPP_extended_lbs).to_csv(PROCD_DATA_DIR / \"BG11_exchange_lower_bounds1.csv\")
+    pd.Series(PhPP_extended_lbs).to_csv(PROCD_DATA_DIR / "BG11_exchange_lower_bounds1.csv")
+    return (PhPP_extended_lbs,)
 
+
+@app.cell
+def _(PhPP_extended_lbs, model, run_fva_with_lbs):
     fva_results_PhPP_bounds_extended = run_fva_with_lbs(model, PhPP_extended_lbs)
-    """,
-    name="_"
-)
-
-
-@app.cell
-def _(fva_results_PhPP_bounds_extended):
     fva_results_PhPP_bounds_extended
-    return
+    return (fva_results_PhPP_bounds_extended,)
 
 
 @app.cell
-def _(fva_results_PhPP, plot_fva_ranges):
-    plot_fva_ranges(fva_results_PhPP, title="FVA of BG-11 Media Uptake Reactions with Lower Bounds Beyond Phase Plane Analysis Optimal Values")
+def _(fva_results_PhPP_bounds_extended, plot_fva_ranges):
+    plot_fva_ranges(fva_results_PhPP_bounds_extended, title="FVA of BG-11 Media Uptake Reactions with Lower Bounds Beyond Phase Plane Analysis Optimal Values")
     return
 
 
@@ -1181,22 +1189,22 @@ def _():
 @app.cell
 def _(device):
     params = [
-        RangeParameterConfig(name="lb_EX_CO2", parameter_type="float", bounds=(-3600, -1000)),
-        RangeParameterConfig(name="lb_EX_PHO1", parameter_type="float", bounds=(-3000, -1000)),
-        RangeParameterConfig(name="lb_EX_PHO2", parameter_type="float", bounds=(-3000, -1000)),
-        RangeParameterConfig(name="lb_EX_NH3", parameter_type="float", bounds=(-3000, -50)),
-        RangeParameterConfig(name="lb_EX_Mn2_", parameter_type="float", bounds=(-1000, 0)),
-        RangeParameterConfig(name="lb_EX_Zinc", parameter_type="float", bounds=(-1000, 0)),
-        RangeParameterConfig(name="lb_EX_Cu2_", parameter_type="float", bounds=(-1000, 0)),
-        RangeParameterConfig(name="lb_EX_Molybdate", parameter_type="float", bounds=(-1000, 0)),
+        RangeParameterConfig(name="lb_EX_CO2", parameter_type="float", bounds=(-3000, -10)),
+        RangeParameterConfig(name="lb_EX_PHO1", parameter_type="float", bounds=(-3000, -10)),
+        RangeParameterConfig(name="lb_EX_PHO2", parameter_type="float", bounds=(-3000, -10)),
+        RangeParameterConfig(name="lb_EX_NH3", parameter_type="float", bounds=(-1000, 0)),
+        RangeParameterConfig(name="lb_EX_Mn2_", parameter_type="float", bounds=(-500, 0)),
+        RangeParameterConfig(name="lb_EX_Zinc", parameter_type="float", bounds=(-500, 0)),
+        RangeParameterConfig(name="lb_EX_Cu2_", parameter_type="float", bounds=(-500, 0)),
+        RangeParameterConfig(name="lb_EX_Molybdate", parameter_type="float", bounds=(-500, 0)),
         RangeParameterConfig(name="lb_EX_Co2_", parameter_type="float", bounds=(-1000, 0)),
-        RangeParameterConfig(name="lb_EX_Nitrate", parameter_type="float", bounds=(-1000, -50)),
-        RangeParameterConfig(name="lb_EX_Phosphate", parameter_type="float", bounds=(-1000, -10)),
-        RangeParameterConfig(name="lb_EX_Sulfate", parameter_type="float", bounds=(-1000, -10)),
+        RangeParameterConfig(name="lb_EX_Nitrate", parameter_type="float", bounds=(-2500, -10)),
+        RangeParameterConfig(name="lb_EX_Phosphate", parameter_type="float", bounds=(-2500, -10)),
+        RangeParameterConfig(name="lb_EX_Sulfate", parameter_type="float", bounds=(-2500, -10)),
         RangeParameterConfig(name="lb_EX_Fe3_", parameter_type="float", bounds=(-1000, 0)),
-        RangeParameterConfig(name="lb_EX_Calcium", parameter_type="float", bounds=(-1000, 0)),
+        RangeParameterConfig(name="lb_EX_Calcium", parameter_type="float", bounds=(-2500, 0)),
         RangeParameterConfig(name="lb_EX_Citrate", parameter_type="float", bounds=(-3000, 0)),
-        RangeParameterConfig(name="lb_EX_H2CO3", parameter_type="float", bounds=(-500, 0))
+        RangeParameterConfig(name="lb_EX_H2CO3", parameter_type="float", bounds=(-1000, 0))
     ]
 
     client = Client()
@@ -1214,10 +1222,10 @@ def _():
 
 @app.cell
 def _(BG11_uptakes_objective, client):
-    NUM_ROUNDS_OPTIM = 20
+    NUM_ROUNDS_OPTIM = 40
 
     for i_opt_round in range(NUM_ROUNDS_OPTIM):
-        trials = client.get_next_trials(max_trials=2)
+        trials = client.get_next_trials(max_trials=4)
 
         for i_trial, parameters in trials.items():
             print(f"Trial {i_trial}: {parameters}")
@@ -1233,13 +1241,65 @@ def _(BG11_uptakes_objective, client):
 def _(client):
     best_params, pred, best_idx, nm = client.get_best_parameterization()
     print("Best parameters:", best_params)
-    print(f"Best objective value: {pred[0]} +/- {pred[1]}")
-    return
+    print(f"Best predicted growth rate: (predicted value, prediction variance) =", pred["BG11_uptakes_objective"])
+    return (best_params,)
 
 
 @app.cell
 def _(client):
     cards = client.compute_analyses(display=True)
+    return
+
+
+@app.cell
+def _():
+    mo.md(
+        r"""
+    Finally, the optimal solution our _in silico_ experiment here has found is only the maximal _bounds_ on the uptake rates, not the actual uptake rates that satisfy them under which FBA predicted the optimal growth rate would be achieved.
+
+    Since FBA is deterministic, we can simply run the FBA solve again and check if the objective value comes out the same.
+    """
+    )
+    return
+
+
+@app.cell
+def _(BG_11_MEDIA_EXRXNS_IDS, best_params, model):
+    opt_bounds = pd.DataFrame({
+        "lower_bound": best_params.values(),
+        "upper_bound": [model.reactions.get_by_id(rxnID).upper_bound for rxnID in list(BG_11_MEDIA_EXRXNS_IDS)]
+    }, index=list(BG_11_MEDIA_EXRXNS_IDS))
+
+    opt_bounds
+    return (opt_bounds,)
+
+
+@app.cell
+def _(BG_11_MEDIA_EXRXNS_IDS, model, opt_bounds):
+    with model:
+        for _rxn in BG_11_MEDIA_EXRXNS_IDS:
+            model.reactions.get_by_id(_rxn).lower_bound = opt_bounds.loc[_rxn, "lower_bound"]
+        bayesian_opt_soln_FBA = model.optimize()
+        print(model.summary())
+    return (bayesian_opt_soln_FBA,)
+
+
+@app.cell
+def _(BG_11_MEDIA_EXRXNS_IDS, bayesian_opt_soln_FBA):
+    bayesian_opt_BG11_fluxes = bayesian_opt_soln_FBA.fluxes.loc[list(BG_11_MEDIA_EXRXNS_IDS)]
+    return (bayesian_opt_BG11_fluxes,)
+
+
+@app.cell
+def _(model, opt_bounds, run_fva_with_lbs):
+    bayes_opt_fva_results = run_fva_with_lbs(model, lower_bounds=opt_bounds["lower_bound"].to_dict())
+    bayes_opt_fva_results
+    return (bayes_opt_fva_results,)
+
+
+@app.cell
+def _(bayes_opt_fva_results, plot_fva_ranges):
+    plot_fva_ranges(bayes_opt_fva_results, title="Optimal BG-11 Media Component Uptake Flux Ranges Based on Bayesian Optimal Bounds")
     return
 
 
@@ -1262,6 +1322,8 @@ def _():
 def _():
     mo.md(
         r"""
+    ## Finding Molecular Weight of "Biomass"
+
     Now for translating fluxes to concentrations, we need to compute compute projected growth to multiply away the $\mathrm{gDW}$ in the denominator. We can get this from
     $\frac {m_0 + \Delta m} {m_0}
     = \frac
@@ -1273,21 +1335,13 @@ def _():
     except that $v_{\mathtt{biomass}}$ is in $\mathrm{mmol} \cdot \mathrm{gDW}^{-1} \cdot \mathrm{hr}^{-1}$, so $v_{\mathtt{biomass}}\Delta t$ would be in $\mathrm{mmol} \cdot \mathrm{gDW}^{-1}$.
 
     Now, remember, $\mathrm{mmol}$ of what? $\text{mmol biomass}$. And what is dry weight? _Biomass_. Then all that's left is to figure out how many grams of biomass is one mmol of biomass, which means we need to find the **molecular weight of biomass** as defined by the biomass exchange "reaction".
+
+    Luckily for us, the authors very conveniently scaled all the coefficients of the "ingredients" of "biomass" for "biomass"--as defined in the product of the biomass exchange reaction (whose flux is the objective function maximized)--to weigh **1 g per mmol**, since flux is in mmol/gDW/h.
+    >The coefficients for the unmeasured precursors were updated by **scaling the coefficients** from the iSyn731 biomass equation **so that all biomass precursors added up to 1 g per gDW of biomass**.
+
+    That means that the weighted sum of the molecular weights of the reactants of the biomass exchange reaction by their coefficients in the reaction should equal 1 g/mmol.
     """
     )
-    return
-
-
-@app.cell
-def _(model):
-    # Let's dig up the composition of the biomass objective function
-    model
-    return
-
-
-@app.cell
-def _(model):
-    model.objective
     return
 
 
@@ -1312,26 +1366,286 @@ def _():
 
 @app.cell
 def _(biomass_rxn):
-    biomass_rxn.products
+    biomass_rxn.reactants
     return
 
 
 @app.cell
 def _():
-    mo.md(r"""Let's check if `Metabolite`s' `formula_weight`s are molecular masses. For example, ADP's molar mass should be 427.201 g/mol.""")
+    mo.md(
+        r"""
+    We can find the beginning concentrations needed from this formula:
+
+    $$
+    \frac
+        {m_0 v_i}
+        {V_\mathrm{media} v_\mathrm{biomass}}
+      \big(
+        \exp(
+    	\frac {1 \ \mathrm{mol}} {10^3 \ \mathrm{mmol}}
+    	v_\mathrm{biomass}
+      	\Delta t
+        )
+        - 1
+      \big)
+    .
+    $$
+    """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _():
+    def uptake_flux_to_total_mmol_needed(
+        init_biomass: float,
+        duration: float,
+        flux: float,
+        biomass_accumulation_rate: float,
+        molecular_weight_uptake_component: float,
+        molecular_weight_biomass: float = 1.0
+    ) -> float:
+        """
+        Convert flux (mmol/gDW/hr) to mmol needed in media.
+
+        Args:
+            init_biomass: Initial biomass in grams
+            duration: Duration of experiment in hours
+            flux: Uptake flux in mmol/gDW/hr
+            biomass_accumulation_rate: Biomass accumulation rate in 1/hr, typically the flux of biomass reaction, which is usually the growth objective function
+            molecular_weight_uptake_component: Molecular weight of the media component being taken up at input flux
+            molecular_weight_biomass: Molecular weight of biomass in g/mmol
+        """
+        # if flux >= 0:
+        #     raise ValueError("Flux must be negative for uptake")
+        if molecular_weight_biomass <= 0:
+            raise ValueError("Molecular weight of biomass must be positive")
+        if molecular_weight_uptake_component <= 0:
+            raise ValueError("Molecular weight of uptake component must be positive")
+
+        # First the constant factor (the one with initial biomass, no exponent)
+        final_biomass = init_biomass * flux / (molecular_weight_biomass * biomass_accumulation_rate)
+        # Then the exponential part
+        final_biomass *= (np.exp((1e-3 * molecular_weight_biomass * biomass_accumulation_rate * duration)) - 1)
+        return final_biomass
+
+    def uptake_flux_to_total_mmol_needed_vectorized(
+        init_biomass: Union[float, np.ndarray],
+        duration: Union[float, np.ndarray], 
+        flux: np.ndarray,
+        biomass_accumulation_rate: Union[float, np.ndarray],
+        molecular_weight_uptake_component: np.ndarray,
+        molecular_weight_biomass: float = 1.0
+    ) -> np.ndarray:
+        """
+        Vectorized conversion of flux (mmol/gDW/hr) to mmol needed in media.
+    
+        All array inputs must be broadcastable to the same shape.
+        Scalar inputs will be broadcast automatically.
+    
+        Args:
+            init_biomass: Initial biomass in grams (scalar or array)
+            duration: Duration of experiment in hours (scalar or array)
+            flux: Uptake flux in mmol/gDW/hr (array)
+            biomass_accumulation_rate: Growth rate in 1/hr (scalar or array)  
+            molecular_weight_uptake_component: MW of media components (array)
+            molecular_weight_biomass: MW of biomass in g/mmol (scalar)
+        
+        Returns:
+            np.ndarray: Total mmol needed for each component
+        """
+        # Convert inputs to numpy arrays for consistent handling
+        flux = np.asarray(flux)
+        molecular_weight_uptake_component = np.asarray(molecular_weight_uptake_component)
+        init_biomass = np.asarray(init_biomass)
+        duration = np.asarray(duration)
+        biomass_accumulation_rate = np.asarray(biomass_accumulation_rate)
+    
+        # Input validation
+        if molecular_weight_biomass <= 0:
+            raise ValueError("Molecular weight of biomass must be positive")
+        if np.any(molecular_weight_uptake_component <= 0):
+            raise ValueError("All molecular weights of uptake components must be positive")
+    
+        # Vectorized calculation
+        constant_factor = init_biomass * flux / (molecular_weight_biomass * biomass_accumulation_rate)
+        exponential_term = np.exp(1e-3 * molecular_weight_biomass * biomass_accumulation_rate * duration) - 1
+    
+        return constant_factor * exponential_term
+
+    def calculate_media_requirements_from_dataframe(
+        df: pd.DataFrame,
+        flux_col: str = "flux",
+        mw_col: str = "molecular_weight", 
+        biomass_rate_col: str = "biomass_accumulation_rate",
+        init_biomass_col: str = "init_biomass",
+        duration_col: str = "duration",
+        molecular_weight_biomass: float = 1.0
+    ) -> np.ndarray:
+        """
+        Wrapper to apply vectorized calculation to a pandas DataFrame.
+    
+        Args:
+            df: DataFrame containing all required columns
+            flux_col: Name of flux column
+            mw_col: Name of molecular weight column
+            biomass_rate_col: Name of biomass accumulation rate column  
+            init_biomass_col: Name of initial biomass column
+            duration_col: Name of duration column
+            molecular_weight_biomass: MW of biomass in g/mmol
+        
+        Returns:
+            np.ndarray: mmol needed for each row
+        """
+        return uptake_flux_to_total_mmol_needed_vectorized(
+            init_biomass=df[init_biomass_col].values,
+            duration=df[duration_col].values,
+            flux=df[flux_col].values,
+            biomass_accumulation_rate=df[biomass_rate_col].values,
+            molecular_weight_uptake_component=df[mw_col].values,
+            molecular_weight_biomass=molecular_weight_biomass
+        )
+
+    def calculate_media_requirements_from_arrays(
+        flux_values: np.ndarray,
+        molecular_weights: np.ndarray,
+        biomass_accumulation_rate: float,
+        init_biomass: float = 0.1,
+        duration: float = 24*7,
+        molecular_weight_biomass: float = 1.0
+    ) -> np.ndarray:
+        """
+        Direct NumPy calculation when you already have arrays.
+        Most efficient option when you can extract arrays upfront.
+    
+        Args:
+            flux_values: Array of uptake fluxes
+            molecular_weights: Array of molecular weights (same length as flux_values)
+            biomass_accumulation_rate: Scalar growth rate
+            init_biomass: Initial biomass (scalar)
+            duration: Experiment duration (scalar)  
+            molecular_weight_biomass: MW of biomass
+        
+        Returns:
+            np.ndarray: mmol needed for each component
+        """
+        return uptake_flux_to_total_mmol_needed_vectorized(
+            init_biomass=init_biomass,
+            duration=duration,
+            flux=flux_values,
+            biomass_accumulation_rate=biomass_accumulation_rate,
+            molecular_weight_uptake_component=molecular_weights,
+            molecular_weight_biomass=molecular_weight_biomass
+        )
+    return (calculate_media_requirements_from_arrays,)
+
+
+@app.cell
+def _():
+    mo.md(r"""Define the molecular weights for each component for convenience.""")
     return
 
 
 @app.cell
-def _(model):
-    model.metabolites.get_by_id("cpd00008_c").formula_weight
+def _(bayesian_opt_BG11_fluxes, model):
+    # Check the chemical formula of each component to be sure
+    for rxn_id in bayesian_opt_BG11_fluxes.index:
+        rxtnts = model.reactions.get_by_id(rxn_id).reactants
+        if len(rxtnts) != 1:
+            print(f"Warning: Reaction {rxn_id} has multiple reactants. Exchange reactions should have exactly one reactant.")
+        else:
+            print(rxtnts[0].name, ':', rxtnts[0].formula, ',', rxtnts[0].formula_weight)
     return
 
 
 @app.cell
-def _(model):
-    biomass_metabolite = model.metabolites.get_by_id("cpd11416_c")
-    biomass_metabolite.formula_weight
+def _():
+    mo.md(
+        r"""
+    Importantly, when it comes to actually pouring out--well, shooting out in the case of an acoustic liquid handler--stock solutions in the lab, the ions above come with their "conjugate" ionic ions.
+
+    For example, the nitrate stock solution won't be just $\mathrm{NO}_3^-$, but rather $\mathrm{NaNO}_3$.
+
+    More annoyingly, some of the exchange reaction metabolites are "bundled together" into single stock solutions. For example, ferric ammonium citrate covers
+
+    - Fe3+,
+    - ammonia, and
+    - citrate.
+
+    However, once dissolved in solution, our cyanos might take the constituent ions up at different rates, and our _in silico_ experimental results may reflect this. Then, to determine how much of such stock solutions to add, we would sum the fluxes for the constituent ions.
+
+    Additionally, we should verify that in defining the molecular weights for our calculations that those of any constituent ions add up to that of the stock solution:
+
+    Media component | Molecular weight (g/mol) | Source
+    --- | --- | ---
+    ferric ammonium citrate | 265.0 | https://www.sigmaaldrich.com/CA/en/sds/sigma/res20400-a7
+
+    Thus, let's stick to hardcoding. Also, we'll omit light uptakes.
+    """
+    )
+    return
+
+
+@app.cell
+def _():
+    BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS = {
+        "EX_CO2": 44.01,        # CO2,
+        "EX_Phosphate": 174.18, # K2HPO4
+        "EX_Nitrate": 84.99,    # NaNO3 stock solution
+        "EX_Sulfate": 246.47,   # MgSO4.7H2O stock solution
+        "EX_Calcium": 147.01,   # CaCl2.2H2O stock solution
+        "EX_Citrate": 191.12,   # C6H5O7Na3 stock solution?
+        "EX_Fe3_": 55.85,      # "a ferric citrate solution" => just the Fe3+ part of ferric ammonium citrate, will sum up with rest
+        "EX_NH3": 18.04,        # "a ferric citrate solution" => just the NH3 part of ferric ammonium citrate, will sum up with rest
+        "EX_H2CO3": 84.01,      # NaHCO3 stock solution...?
+        "EX_Co2_": 218.97,      # Co(NO3)2.2H2O stock solution
+        "EX_Molybdate": 241.95, # Na2MoO4.2H2O stock solution
+        "EX_Cu2_": 195.64,      # CuSO4.2H2O stock solution
+        "EX_Zinc": 197.48,      # ZnSO4.2H2O stock solution
+        "EX_Mn2_": 197.90,      # MnCl2.H2O stock solution"
+        "EX_PHO1": 1.0,         # Light uptake - placeholder
+        "EX_PHO2": 1.0          # Light uptake - placeholder
+    }
+    return (BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS,)
+
+
+@app.cell
+def _(BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS, bayesian_opt_BG11_fluxes):
+    exrxns_BG11_media_stock_components = set(BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS.keys()) & set(bayesian_opt_BG11_fluxes.index)
+    exrxns_BG11_media_stock_components
+    return
+
+
+@app.cell
+def _(
+    BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS,
+    bayesian_opt_BG11_fluxes,
+    bayesian_opt_soln_FBA,
+    calculate_media_requirements_from_arrays,
+):
+    # Extract arrays once
+    flux_values = bayesian_opt_BG11_fluxes.values  
+    molecular_weights = np.array([BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS[rxn_id] 
+                                 for rxn_id in bayesian_opt_BG11_fluxes.index])
+
+    # Single vectorized calculation  
+    mmol_needed = calculate_media_requirements_from_arrays(
+        flux_values=flux_values,
+        molecular_weights=molecular_weights, 
+        biomass_accumulation_rate=bayesian_opt_soln_FBA.objective_value,
+        init_biomass=0.1,
+        duration=24*7
+    )
+    pd.DataFrame({
+        "flux (mmol/gDW/h)": flux_values,
+        "molecular_weight (g/mol)": molecular_weights,
+        "mmol_needed": mmol_needed
+    }, index=bayesian_opt_BG11_fluxes.index)
+    return
+
+
+@app.cell
+def _():
     return
 
 
