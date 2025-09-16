@@ -1357,24 +1357,147 @@ def _():
 
 
 @app.cell
+def _():
+    def total_mmol_needed_to_uptake_flux_vectorized(
+        init_biomass: Union[float, np.ndarray],
+        duration: Union[float, np.ndarray],
+        total_mmol_needed: np.ndarray,
+        biomass_accumulation_rate: Union[float, np.ndarray],
+        molecular_weight_uptake_component: np.ndarray,
+        molecular_weight_biomass: float = 1.0
+    ) -> np.ndarray:
+        """
+        Vectorized conversion from total mmol needed to uptake flux (mmol/gDW/hr).
+
+        This is the inverse of uptake_flux_to_total_mmol_needed_vectorized.
+        Solves for flux given total consumption over experiment duration.
+
+        Args:
+            init_biomass: Initial biomass in grams (scalar or array)
+            duration: Duration of experiment in hours (scalar or array)
+            total_mmol_needed: Total mmol consumed during experiment (array)
+            biomass_accumulation_rate: Growth rate in 1/hr (scalar or array)
+            molecular_weight_uptake_component: MW of media components (array)
+            molecular_weight_biomass: MW of biomass in g/mmol (scalar)
+
+        Returns:
+            np.ndarray: Uptake flux in mmol/gDW/hr for each component
+        """
+        # Convert inputs to numpy arrays
+        total_mmol_needed = np.asarray(total_mmol_needed)
+        molecular_weight_uptake_component = np.asarray(molecular_weight_uptake_component)
+        init_biomass = np.asarray(init_biomass)
+        duration = np.asarray(duration)
+        biomass_accumulation_rate = np.asarray(biomass_accumulation_rate)
+
+        # Input validation
+        if molecular_weight_biomass <= 0:
+            raise ValueError("Molecular weight of biomass must be positive")
+        if np.any(molecular_weight_uptake_component <= 0):
+            raise ValueError("All molecular weights of uptake components must be positive")
+        if np.any(init_biomass <= 0):
+            raise ValueError("Initial biomass must be positive")
+        if np.any(duration <= 0):
+            raise ValueError("Duration must be positive")
+
+        # Calculate the exponential term
+        exponential_term = np.exp(1e-3 * molecular_weight_biomass * biomass_accumulation_rate * duration) - 1
+
+        # Avoid division by zero
+        if np.any(exponential_term == 0):
+            raise ValueError("Exponential term is zero - check if duration or biomass_accumulation_rate are too small")
+
+        # Solve for flux: flux = (total_mmol_needed * molecular_weight_biomass * biomass_accumulation_rate) / (init_biomass * exponential_term)
+        flux = (total_mmol_needed * molecular_weight_biomass * biomass_accumulation_rate) / (init_biomass * exponential_term)
+
+        return flux
+
+    def calculate_flux_from_mmol_supplied_dataframe(
+        df: pd.DataFrame,
+        mmol_needed_col: str = "mmol_needed",
+        mw_col: str = "molecular_weight",
+        biomass_rate_col: str = "biomass_accumulation_rate", 
+        init_biomass_col: str = "init_biomass",
+        duration_col: str = "duration",
+        molecular_weight_biomass: float = 1.0
+    ) -> np.ndarray:
+        """
+        Wrapper to calculate flux from mmol needed using a pandas DataFrame.
+
+        Args:
+            df: DataFrame containing all required columns
+            mmol_needed_col: Name of total mmol needed column
+            mw_col: Name of molecular weight column
+            biomass_rate_col: Name of biomass accumulation rate column
+            init_biomass_col: Name of initial biomass column
+            duration_col: Name of duration column
+            molecular_weight_biomass: MW of biomass in g/mmol
+
+        Returns:
+            np.ndarray: Uptake flux for each row
+        """
+        return total_mmol_needed_to_uptake_flux_vectorized(
+            init_biomass=df[init_biomass_col].values,
+            duration=df[duration_col].values,
+            total_mmol_needed=df[mmol_needed_col].values,
+            biomass_accumulation_rate=df[biomass_rate_col].values,
+            molecular_weight_uptake_component=df[mw_col].values,
+            molecular_weight_biomass=molecular_weight_biomass
+        )
+
+    def calculate_flux_from_mmol_supplied_arrays(
+        total_mmol_needed: np.ndarray,
+        molecular_weights: np.ndarray,
+        biomass_accumulation_rate: float,
+        init_biomass: float = 0.1,
+        duration: float = 24*7,
+        molecular_weight_biomass: float = 1.0
+    ) -> np.ndarray:
+        """
+        Direct NumPy calculation to convert mmol needed to flux.
+        Most efficient option for reverse conversion.
+
+        Args:
+            total_mmol_needed: Array of total mmol consumed
+            molecular_weights: Array of molecular weights (same length as total_mmol_needed)
+            biomass_accumulation_rate: Scalar growth rate
+            init_biomass: Initial biomass (scalar)
+            duration: Experiment duration (scalar)
+            molecular_weight_biomass: MW of biomass
+
+        Returns:
+            np.ndarray: Uptake flux for each component
+        """
+        return total_mmol_needed_to_uptake_flux_vectorized(
+            init_biomass=init_biomass,
+            duration=duration,
+            total_mmol_needed=total_mmol_needed,
+            biomass_accumulation_rate=biomass_accumulation_rate,
+            molecular_weight_uptake_component=molecular_weights,
+            molecular_weight_biomass=molecular_weight_biomass
+        )
+    return
+
+
+@app.cell
 def _(device):
     params = [
         RangeParameterConfig(name="lb_EX_CO2", parameter_type="float", bounds=(-3000, -10)),
         RangeParameterConfig(name="lb_EX_PHO1", parameter_type="float", bounds=(-3000, -10)),
         RangeParameterConfig(name="lb_EX_PHO2", parameter_type="float", bounds=(-3000, -10)),
         RangeParameterConfig(name="lb_EX_NH3", parameter_type="float", bounds=(-1000, 0)),
-        RangeParameterConfig(name="lb_EX_Mn2_", parameter_type="float", bounds=(-500, 0)),
-        RangeParameterConfig(name="lb_EX_Zinc", parameter_type="float", bounds=(-500, 0)),
-        RangeParameterConfig(name="lb_EX_Cu2_", parameter_type="float", bounds=(-500, 0)),
-        RangeParameterConfig(name="lb_EX_Molybdate", parameter_type="float", bounds=(-500, 0)),
+        RangeParameterConfig(name="lb_EX_Mn2_", parameter_type="float", bounds=(-100, 0)),
+        RangeParameterConfig(name="lb_EX_Zinc", parameter_type="float", bounds=(-100, 0)),
+        RangeParameterConfig(name="lb_EX_Cu2_", parameter_type="float", bounds=(-100, 0)),
+        RangeParameterConfig(name="lb_EX_Molybdate", parameter_type="float", bounds=(-100, 0)),
         RangeParameterConfig(name="lb_EX_Co2_", parameter_type="float", bounds=(-1000, 0)),
         RangeParameterConfig(name="lb_EX_Nitrate", parameter_type="float", bounds=(-2500, -10)),
         RangeParameterConfig(name="lb_EX_Phosphate", parameter_type="float", bounds=(-2500, -10)),
         RangeParameterConfig(name="lb_EX_Sulfate", parameter_type="float", bounds=(-2500, -10)),
-        RangeParameterConfig(name="lb_EX_Fe3_", parameter_type="float", bounds=(-1000, 0)),
+        RangeParameterConfig(name="lb_EX_Fe3_", parameter_type="float", bounds=(-500, 0)),
         RangeParameterConfig(name="lb_EX_Calcium", parameter_type="float", bounds=(-2500, 0)),
         RangeParameterConfig(name="lb_EX_Citrate", parameter_type="float", bounds=(-3000, 0)),
-        RangeParameterConfig(name="lb_EX_H2CO3", parameter_type="float", bounds=(-1000, 0))
+        RangeParameterConfig(name="lb_EX_H2CO3", parameter_type="float", bounds=(-100, 0))
     ]
 
     client = Client()
@@ -1594,7 +1717,7 @@ def _():
             raise ValueError("Molecular weight of uptake component must be positive")
 
         # First the constant factor (the one with initial biomass, no exponent)
-        final_biomass = init_biomass * flux / (molecular_weight_biomass * biomass_accumulation_rate)
+        final_biomass = -init_biomass * flux / (molecular_weight_biomass * biomass_accumulation_rate)
         # Then the exponential part
         final_biomass *= (np.exp((1e-3 * molecular_weight_biomass * biomass_accumulation_rate * duration)) - 1)
         return final_biomass
@@ -1638,7 +1761,7 @@ def _():
             raise ValueError("All molecular weights of uptake components must be positive")
 
         # Vectorized calculation
-        constant_factor = init_biomass * flux / (molecular_weight_biomass * biomass_accumulation_rate)
+        constant_factor = -init_biomass * flux / (molecular_weight_biomass * biomass_accumulation_rate)
         exponential_term = np.exp(1e-3 * molecular_weight_biomass * biomass_accumulation_rate * duration) - 1
 
         return constant_factor * exponential_term
@@ -1776,7 +1899,218 @@ def _():
         "EX_PHO1": 1.0,         # Light uptake - placeholder
         "EX_PHO2": 1.0          # Light uptake - placeholder
     }
-    return (BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS,)
+
+    STOCK_BUNDLES = {
+        "ferric_ammonium_citrate": {
+            "exchanges": ["EX_Fe3_", "EX_NH3", "EX_Citrate"],
+            "molecular_weight": 265.0,  # g/mol for ferric ammonium citrate
+            "stock_concentration": 100,  # mM
+            "description": "Single stock providing Fe3+, NH3, and citrate"
+        },
+        "sodium_nitrate": {
+            "exchanges": ["EX_Nitrate"], 
+            "molecular_weight": 84.99,  # NaNO3
+            "stock_concentration": 100,
+            "description": "Provides nitrate"
+        },
+        "magnesium_sulfate": {
+            "exchanges": ["EX_Sulfate"],
+            "molecular_weight": 246.47,  # MgSO4.7H2O
+            "stock_concentration": 100,
+            "description": "Provides sulfate"
+        },
+        "potassium_phosphate": {
+            "exchanges": ["EX_Phosphate"],
+            "molecular_weight": 174.18,  # K2HPO4
+            "stock_concentration": 100,
+            "description": "Provides phosphate"
+        },
+        "calcium_chloride": {
+            "exchanges": ["EX_Calcium"],
+            "molecular_weight": 147.01,  # CaCl2.2H2O
+            "stock_concentration": 100,
+            "description": "Provides calcium"
+        },
+        "sodium_bicarbonate": {
+            "exchanges": ["EX_H2CO3"],
+            "molecular_weight": 84.01,  # NaHCO3
+            "stock_concentration": 100,
+            "description": "Provides bicarbonate/CO2"
+        },
+        "cobalt_nitrate": {
+            "exchanges": ["EX_Co2_"],
+            "molecular_weight": 218.97,
+            "stock_concentration": 10,  # Typically lower concentration for trace metals
+            "description": "Provides cobalt"
+        },
+        "sodium_molybdate": {
+            "exchanges": ["EX_Molybdate"],
+            "molecular_weight": 241.95,  # Na2MoO4.2H2O
+            "stock_concentration": 10,
+            "description": "Provides molybdate"
+        },
+        "copper_sulfate": {
+            "exchanges": ["EX_Cu2_"],
+            "molecular_weight": 195.64,  # CuSO4.5H2O (assuming pentahydrate)
+            "stock_concentration": 10,
+            "description": "Provides copper"
+        },
+        "zinc_sulfate": {
+            "exchanges": ["EX_Zinc"],
+            "molecular_weight": 197.48,  # ZnSO4.7H2O
+            "stock_concentration": 10,
+            "description": "Provides zinc"
+        },
+        "manganese_chloride": {
+            "exchanges": ["EX_Mn2_"],
+            "molecular_weight": 197.90,  # MnCl2.4H2O (assuming tetrahydrate)
+            "stock_concentration": 10,
+            "description": "Provides manganese"
+        }
+    }
+    return BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS, STOCK_BUNDLES
+
+
+@app.cell
+def _(STOCK_BUNDLES, calculate_media_requirements_from_arrays):
+    def bundle_exchange_fluxes_to_stock_requirements(
+        flux_df: pd.DataFrame,
+        molecular_weights: Dict[str, float],
+        biomass_accumulation_rate: float,
+        init_biomass: float = 0.1,
+        duration: float = 24*7,
+        molecular_weight_biomass: float = 1.0
+    ) -> pd.DataFrame:
+        """
+        Convert optimal exchange fluxes to actual stock solution requirements.
+
+        Args:
+            flux_df: DataFrame with exchange reaction IDs as index and flux values
+            molecular_weights: Dict mapping exchange IDs to molecular weights  
+            biomass_accumulation_rate: Growth rate from FBA
+            init_biomass: Initial biomass (g)
+            duration: Experiment duration (hours)
+            molecular_weight_biomass: MW of biomass (g/mmol)
+
+        Returns:
+            DataFrame with stock solution requirements
+        """
+
+        # First, calculate mmol needed for each exchange reaction
+        flux_values = flux_df.values
+        mw_values = np.array([molecular_weights[rxn_id] for rxn_id in flux_df.index])
+
+        mmol_needed = calculate_media_requirements_from_arrays(
+            flux_values=flux_values,
+            molecular_weights=mw_values,
+            biomass_accumulation_rate=biomass_accumulation_rate,
+            init_biomass=init_biomass,
+            duration=duration,
+            molecular_weight_biomass=molecular_weight_biomass
+        )
+
+        # Create mmol_needed DataFrame
+        mmol_df = pd.DataFrame({
+            "exchange_reaction": flux_df.index,
+            "flux": flux_values,
+            "molecular_weight": mw_values,
+            "mmol_needed": mmol_needed
+        }).set_index("exchange_reaction")
+        print(mmol_df)
+
+        # Now bundle into stock solutions
+        stock_requirements = {}
+
+        for stock_name, config in STOCK_BUNDLES.items():
+            # Sum mmol needed for all exchanges that this stock provides
+            total_mmol_needed = 0
+            contributing_exchanges = []
+
+            for exchange_id in config["exchanges"]:
+                if exchange_id in mmol_df.index:
+                    exchange_mmol = mmol_df.loc[exchange_id, "mmol_needed"]
+                    total_mmol_needed += exchange_mmol
+                    contributing_exchanges.append({
+                        "exchange": exchange_id,
+                        "mmol": exchange_mmol,
+                        "flux": mmol_df.loc[exchange_id, "flux"]
+                    })
+
+            if total_mmol_needed > 0:  # Only include if we need this stock
+                # Calculate mass and volume needed
+                mass_needed_mg = total_mmol_needed * config["molecular_weight"]  # mg
+                volume_needed_ul = (total_mmol_needed / config["stock_concentration"]) * 1000  # µL
+
+                stock_requirements[stock_name] = {
+                    "mmol_needed": total_mmol_needed,
+                    "mass_needed_mg": mass_needed_mg,
+                    "volume_needed_ul": volume_needed_ul,
+                    "stock_concentration_mM": config["stock_concentration"],
+                    "molecular_weight": config["molecular_weight"],
+                    "contributing_exchanges": contributing_exchanges,
+                    "description": config["description"]
+                }
+
+        return pd.DataFrame(stock_requirements).T
+
+    def generate_ccd_around_optimal(
+        optimal_stock_requirements: pd.DataFrame,
+        alpha: float = 1.0,
+        include_center_points: int = 3
+    ) -> pd.DataFrame:
+        """
+        Generate a Central Composite Design around optimal concentrations.
+
+        Args:
+            optimal_stock_requirements: Output from bundle_exchange_fluxes_to_stock_requirements
+            alpha: Distance of axial points from center
+            include_center_points: Number of center point replicates
+
+        Returns:
+            DataFrame with CCD design points
+        """
+        import itertools
+
+        stock_names = optimal_stock_requirements.index.tolist()
+        n_factors = len(stock_names)
+
+        design_points = []
+
+        # 1. Factorial points (2^k design)
+        factorial_levels = [-1, 1]
+        for combo in itertools.product(factorial_levels, repeat=n_factors):
+            point = dict(zip(stock_names, combo))
+            point['design_point_type'] = 'factorial'
+            design_points.append(point)
+
+        # 2. Axial (star) points
+        for i, factor in enumerate(stock_names):
+            for level in [-alpha, alpha]:
+                point = {factor: 0 for factor in stock_names}  # Center for all except one
+                point[factor] = level
+                point['design_point_type'] = 'axial'
+                design_points.append(point)
+
+        # 3. Center points
+        for _ in range(include_center_points):
+            point = {factor: 0 for factor in stock_names}
+            point['design_point_type'] = 'center'
+            design_points.append(point)
+
+        design_df = pd.DataFrame(design_points)
+
+        # Convert relative levels to actual concentrations
+        for stock_name in stock_names:
+            optimal_vol = optimal_stock_requirements.loc[stock_name, 'volume_needed_ul']
+            design_df[f'{stock_name}_volume_ul'] = optimal_vol * (1 + design_df[stock_name])
+            # Ensure no negative volumes
+            design_df[f'{stock_name}_volume_ul'] = design_df[f'{stock_name}_volume_ul'].clip(lower=0)
+
+        return design_df
+    return (
+        bundle_exchange_fluxes_to_stock_requirements,
+        generate_ccd_around_optimal,
+    )
 
 
 @app.cell
@@ -1791,26 +2125,47 @@ def _(
     BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS,
     bayesian_opt_BG11_fluxes,
     bayesian_opt_soln_FBA,
-    calculate_media_requirements_from_arrays,
+    bundle_exchange_fluxes_to_stock_requirements,
 ):
     # Extract arrays once
     flux_values = bayesian_opt_BG11_fluxes.values  
     molecular_weights = np.array([BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS[rxn_id] 
                                  for rxn_id in bayesian_opt_BG11_fluxes.index])
 
-    # Single vectorized calculation  
-    mmol_needed = calculate_media_requirements_from_arrays(
-        flux_values=flux_values,
-        molecular_weights=molecular_weights, 
+    stock_reqs = bundle_exchange_fluxes_to_stock_requirements(
+        flux_df=bayesian_opt_BG11_fluxes,
+        molecular_weights=BG11_MEDIA_COMPONENTS_MOLECULAR_WEIGHTS,
         biomass_accumulation_rate=bayesian_opt_soln_FBA.objective_value,
-        init_biomass=0.1,
-        duration=24*7
+        init_biomass=0.005346506,
+        duration=24*7  # 7 days
     )
-    pd.DataFrame({
-        "flux (mmol/gDW/h)": flux_values,
-        "molecular_weight (g/mol)": molecular_weights,
-        "mmol_needed": mmol_needed
-    }, index=bayesian_opt_BG11_fluxes.index)
+    stock_reqs
+    return (stock_reqs,)
+
+
+@app.cell
+def _(generate_ccd_around_optimal, stock_reqs):
+    # Generate CCD around optimal
+    frac_ccd_design = generate_ccd_around_optimal(
+        stock_reqs,
+        alpha=1,  # Typical for CCD
+        include_center_points=2
+    )
+    print(len(frac_ccd_design), "experiments")
+    return (frac_ccd_design,)
+
+
+@app.cell
+def _(frac_ccd_design):
+    frac_ccd_design.head()
+    return
+
+
+@app.cell
+def _(frac_ccd_design, stock_reqs):
+    # Export for use in Streamlit app
+    stock_reqs.to_csv('optimal_stock_requirements.csv')
+    frac_ccd_design.to_csv('ccd_design.csv')
     return
 
 
