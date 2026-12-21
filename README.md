@@ -1,5 +1,7 @@
 # UBC iGEM 2025 Metabolic Modelling (Python)
 
+[![Open in molab](https://molab.marimo.io/molab-shield.svg)](https://molab.marimo.io/github/UBC-iGEM/py-metabolic-modelling/blob/main/notebooks/cyano_growth_media.py)
+
 Metabolic modelling of the cyanobacterium _Synechococcus elongatus_ UTEX 2973, to inform engineering of that microbe for the UBC iGEM 2025 project.
 
 The main work is flux balance analysis (FBA) with [COBRApy](https://cobrapy.readthedocs.io), plus Bayesian optimisation over growth-medium composition.
@@ -55,13 +57,13 @@ uv sync --extra gpu
 
 ### Data
 
-The SBML model is not in this repository. Download **supplementary file 3** of Mueller et al. 2017, which is the UTEX 2973 model, and place it at:
+The SBML model is not in this repository. The notebook downloads it on first run (and checks its SHA-256) to:
 
 ```
 data/raw/SBMLmodel_UTEX2973.xml
 ```
 
-Supplementary file 2 is the _S. elongatus_ PCC 7942 model. The notebook does not read it, so it is not needed.
+This is the UTEX 2973 model, supplementary file 3 of Mueller et al. 2017. To fetch it by hand instead, download it from the paper and place it at that path. Supplementary file 2 is the _S. elongatus_ PCC 7942 model. The notebook does not read it, so it is not needed.
 
 > Mueller, T., Ungerer, J., Pakrasi, H. et al. Identifying the Metabolic Differences of a Fast-Growth Phenotype in Synechococcus UTEX 2973. _Sci Rep_ **7**, 41569 (2017). https://doi.org/10.1038/srep41569
 
