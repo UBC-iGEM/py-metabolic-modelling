@@ -1,3 +1,16 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = [
+#     "ax-platform>=1.0.0",
+#     "cobra>=0.29.1",
+#     "marimo>=0.14.12",
+#     "matplotlib>=3.10.3",
+#     "numpy>=2.2.6",
+#     "pandas>=2.3.1",
+#     "torch",
+# ]
+# ///
+
 import marimo
 
 __generated_with = "0.15.0"
@@ -68,12 +81,36 @@ def _():
 
 @app.cell
 def _():
-    RAW_DATA_DIR = Path(__file__).parent.parent / "data" / "raw"
-    PROCD_DATA_DIR = Path(__file__).parent.parent / "data" / "processed"
-    # RAW_DATA_DIR = ROOT_DIR / "data" / "raw"
-    # PROCD_DATA_DIR = ROOT_DIR / "data" / "processed"
+    import hashlib
+    import urllib.request
 
-    model = read_sbml_model(RAW_DATA_DIR / "SBMLmodel_UTEX2973.xml")
+    # Repo root: the parent of notebooks/ when run from a checkout. Otherwise (e.g. molab,
+    # where __file__ is /marimo/notebook.py) fall back to the working directory.
+    ROOT_DIR = next(
+        (p for p in (Path(__file__).resolve().parent.parent, Path.cwd()) if (p / "data").is_dir()),
+        Path.cwd(),
+    )
+    RAW_DATA_DIR = ROOT_DIR / "data" / "raw"
+    PROCD_DATA_DIR = ROOT_DIR / "data" / "processed"
+
+    # Supplementary file 3 of Mueller et al. 2017 (the UTEX 2973 model), which is not in git.
+    MODEL_PATH = RAW_DATA_DIR / "SBMLmodel_UTEX2973.xml"
+    MODEL_URL = (
+        "https://static-content.springer.com/esm/art%3A10.1038%2Fsrep41569/MediaObjects/"
+        "41598_2017_BFsrep41569_MOESM71_ESM.xml"
+    )
+    MODEL_SHA256 = "4667086b8bd491a1c9abd326eea29dc743870f8b2f0cc785e119b10b4931f7bb"
+
+    if not MODEL_PATH.exists():
+        RAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        _tmp_path = MODEL_PATH.with_suffix(".xml.part")
+        urllib.request.urlretrieve(MODEL_URL, _tmp_path)
+        if hashlib.sha256(_tmp_path.read_bytes()).hexdigest() != MODEL_SHA256:
+            _tmp_path.unlink()
+            raise RuntimeError(f"Checksum mismatch downloading {MODEL_URL}")
+        _tmp_path.replace(MODEL_PATH)
+
+    model = read_sbml_model(MODEL_PATH)
 
     # model.solver = "gurobi"
     return PROCD_DATA_DIR, model
@@ -1050,22 +1087,20 @@ def _():
     return
 
 
-app._unparsable_cell(
-    r"""
+@app.cell
+def _(adaptive_phase_plane_search, model, plot_phase_plane_result):
     PhPP_CO2_Citrate = adaptive_phase_plane_search(model,
-                                               [\"EX_CO2\"],
-                                               [\"EX_Citrate\"],
+                                               ["EX_CO2"],
+                                               ["EX_Citrate"],
                                                (-1200, 10),
                                                (-1200, 10),
                                                (-3000, 30),
-                                               (-3000 30))
+                                               (-3000, 30))
     plot_phase_plane_result(PhPP_CO2_Citrate,
-                            title=\"$CO_2$ vs Citrate Uptake Phenotypic Phase Plane\",
-                            xlabel=\"$CO_2$ Exchange Flux (mmol/gDW/h)\",
-                            ylabel=\"Citrate Exchange Flux (mmol/gDW/h)\")
-    """,
-    name="_"
-)
+                            title="$CO_2$ vs Citrate Uptake Phenotypic Phase Plane",
+                            xlabel="$CO_2$ Exchange Flux (mmol/gDW/h)",
+                            ylabel="Citrate Exchange Flux (mmol/gDW/h)")
+    return
 
 
 @app.cell
