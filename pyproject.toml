@@ -5,18 +5,12 @@ description = "Metabolic modelling to inform engineering efforts of microbes for
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "anthropic>=0.64.0",
     "ax-platform>=1.0.0",
     "cobra>=0.29.1",
-    "escher>=1.8.1",
     "marimo>=0.14.12",
     "matplotlib>=3.10.3",
     "numpy>=2.2.6",
-    "openai>=1.102.0",
     "pandas>=2.3.1",
-    "pyarrow>=21.0.0",
-    "scipy>=1.15.3",
-    "streamlit>=1.49.1",
 ]
 
 [project.optional-dependencies]
@@ -34,3 +28,10 @@ explicit = true
 
 [tool.marimo.runtime]
 output_max_bytes = 10_000_000
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["notebooks/*.py"]  # marimo writes a cell-per-function layout; see docs/overhaul-plan.md
+
+[tool.ruff.lint]
+extend-select = ["I"]  # import sorting
